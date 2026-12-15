@@ -526,11 +526,11 @@ async function shPush() { if (!S.sid) return; if (!db) return rtPush(); if (shBu
     shUids = [...new Set([...(d?.uids || []), uidV])]; shLastPush = Date.now(); await r.set({ v: JSON.stringify(m), t: shLastPush, by: uidV, uids: shUids, names: { ...(d?.names || {}), [uidV]: meOf() || '' } }); shApply(m);
   } catch (e) { shErr(e); } shBusy = false; if (shAgain) { shAgain = false; shPush(); } }
 function shErr(e) { const c = e && e.code; if (c === 'permission_denied' || c === 'forbidden' || /permission/i.test(e?.message || '')) { toast('편집 권한 필요 · 앱 주인에게 요청'); return true; } return false; }
-function shWatch() { try { shUnsub && shUnsub(); } catch (e) {} shUnsub = null; if (!S.sid) { rtDisconnect(); return; } shBase = shIds(S); if (!db) { rtConnect(S.sid); return; } rtDisconnect(); const sid = S.sid;
+function shWatch() { try { shUnsub && shUnsub(); } catch (e) {} shUnsub = null; if (!S.sid) { rtDisconnect(); return; } shBase = shIds(S); if (!db) { const sid0 = S.sid; rtConnect(sid0).then(ok => { if (!ok && S.sid === sid0) rtConnect(sid0, 1 - rtBrokerIdx); }); return; } rtDisconnect(); const sid = S.sid;
   try { shUnsub = db.doc('trips/' + sid).onSnapshot(sn => { if (!sn.exists || S.sid !== sid) return; const d = sn.data(); shUids = d.uids || shUids; if (d.by === uidV && d.t <= shLastPush) return; shNoteDels(); const unsaved = dirty || !!shT; const m = shMerge(shPay(S), JSON.parse(d.v || '{}'), unsaved); shApply(m); render(); if (unsaved) { clearTimeout(shT); shT = setTimeout(shPush, 900); } }, e => shErr(e)); } catch (e) { shErr(e); } }
 
 /* ---------- 클로드 밖 실시간 같이 쓰기 (MQTT 공개 중계 + 코드 암호화) ---------- */
-let rtClient = null, rtSid = null, rtTopic = null, rtKey = null, rtRemote = null, rtPending = false, rtStatus = 'off', rtBrokerIdx = 0, rtEverOn = false, rtJoinWait = null;
+let rtClient = null, rtSid = null, rtTopic = null, rtKey = null, rtRemote = null, rtPending = false, rtStatus = 'off', rtBrokerIdx = 0, rtBrokerUsed = 0, rtEverOn = false, rtJoinWait = null, rtConnP = null;
 const RT_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const rtCid = (() => { try { let v = localStorage.getItem('tp2cid'); if (!v) { v = 'c' + Math.random().toString(36).slice(2, 10); localStorage.setItem('tp2cid', v); } return v; } catch (e) { return 'c' + Math.random().toString(36).slice(2, 10); } })();
 const rtEnc = new TextEncoder(), rtDec = new TextDecoder();
@@ -558,34 +558,45 @@ function rtLoadLib() { if (window.mqtt) return Promise.resolve(true);
       sc.onload = () => { clearTimeout(to); window.mqtt ? res(true) : go(); };
       sc.onerror = () => { clearTimeout(to); go(); };
       document.head.appendChild(sc); }; go(); }); }
-async function rtConnect(sid) { if (rtClient && rtSid === sid) return true;
-  rtDisconnect(); rtSid = sid; rtSetStatus('connecting');
-  if (!window.crypto?.subtle) { rtSetStatus('down'); toast('이 브라우저에서는 암호화 연동 불가 · https로 열어줘'); return false; }
-  if (!await rtLoadLib()) { rtSetStatus('down'); toast('실시간 연동 라이브러리를 못 불러왔어 · 인터넷 확인해줘'); return false; }
-  rtTopic = 'tp2/' + (await rtSha('tp2-topic:' + sid)).slice(0, 32);
-  rtKey = await rtDerive(sid);
-  if (rtSid !== sid) return false;
-  const client = window.mqtt.connect(RT_BROKERS[rtBrokerIdx], { clientId: 'tp2-' + rtCid + '-' + Math.random().toString(36).slice(2, 6), clean: true, connectTimeout: 10000, reconnectPeriod: 3000, keepalive: 30 });
-  rtClient = client;
-  client.on('connect', () => { rtEverOn = true; rtSetStatus('on'); client.subscribe(rtTopic, { qos: 1 }); if (rtPending) { rtPending = false; rtPush(); } });
-  client.on('reconnect', () => rtSetStatus('connecting'));
-  client.on('offline', () => rtSetStatus('down'));
-  client.on('close', () => { if (rtClient === client) rtSetStatus('down'); });
-  client.on('error', () => { if (!rtEverOn && rtBrokerIdx === 0 && rtClient === client) { rtBrokerIdx = 1; try { client.end(true); } catch (e) {} rtClient = null; const keep = rtSid; rtSid = null; rtConnect(keep); } });
-  client.on('message', async (topic, payload) => { if (topic !== rtTopic || rtSid !== sid) return;
-    try { const d = await rtOpen(sid, payload.toString());
-      if (rtJoinWait && rtJoinWait.sid === sid) { const w = rtJoinWait; rtJoinWait = null; w.res(d); }
-      if (!d || d.by === rtCid) return;
-      rtRemote = d.v || {}; rtRemoteNames = d.names || {}; shUids = Object.keys(rtRemoteNames); if (!shUids.length) shUids = [d.by];
-      if (S.sid !== sid) return;
-      shNoteDels(); const unsaved = dirty || !!shT;
-      const m = shMerge(shPay(S), rtRemote, unsaved); shApply(m); render();
-      if (unsaved || JSON.stringify(m) !== JSON.stringify(rtRemote)) { clearTimeout(shT); shT = setTimeout(shPush, 900); }
-    } catch (e) {} });
-  return true; }
+async function rtConnect(sid, broker) {
+  const want = broker === undefined ? rtBrokerIdx : broker;
+  if (rtClient && rtSid === sid && rtBrokerUsed === want) return rtClient.connected ? true : (rtConnP && rtConnP.sid === sid ? rtConnP.p : true);
+  if (rtConnP && rtConnP.sid === sid && rtConnP.broker === want) return rtConnP.p;
+  const p = (async () => {
+    rtDisconnect(); rtSid = sid; rtBrokerUsed = want; rtSetStatus('connecting');
+    if (!window.crypto?.subtle) { rtSetStatus('down'); toast('이 브라우저에서는 암호화 연동 불가 · https로 열어줘'); return false; }
+    if (!await rtLoadLib()) { rtSetStatus('down'); toast('실시간 연동 라이브러리를 못 불러왔어 · 인터넷 확인해줘'); return false; }
+    if (rtSid !== sid) return false;
+    rtTopic = 'tp2/' + (await rtSha('tp2-topic:' + sid)).slice(0, 32);
+    rtKey = await rtDerive(sid);
+    if (rtSid !== sid) return false;
+    const topic = rtTopic;
+    const client = window.mqtt.connect(RT_BROKERS[want], { clientId: 'tp2-' + rtCid + '-' + Math.random().toString(36).slice(2, 6), clean: true, connectTimeout: 8000, reconnectPeriod: 3000, keepalive: 30 });
+    rtClient = client;
+    client.on('reconnect', () => rtSetStatus('connecting'));
+    client.on('offline', () => rtSetStatus('down'));
+    client.on('close', () => { if (rtClient === client) rtSetStatus('down'); });
+    client.on('message', async (tpc, payload) => { if (tpc !== topic || rtSid !== sid) return;
+      try { const d = await rtOpen(sid, payload.toString());
+        if (rtJoinWait && rtJoinWait.sid === sid) { const w = rtJoinWait; rtJoinWait = null; w.res(d); }
+        if (!d || d.by === rtCid) return;
+        rtRemote = d.v || {}; rtRemoteNames = d.names || {}; shUids = Object.keys(rtRemoteNames); if (!shUids.length) shUids = [d.by];
+        if (S.sid !== sid) return;
+        shNoteDels(); const unsaved = dirty || !!shT;
+        const m = shMerge(shPay(S), rtRemote, unsaved); shApply(m); render();
+        if (unsaved || JSON.stringify(m) !== JSON.stringify(rtRemote)) { clearTimeout(shT); shT = setTimeout(shPush, 900); }
+      } catch (e) {} });
+    return await new Promise(res => { let done = false; const fin = v => { if (!done) { done = true; clearTimeout(to); res(v); } };
+      const to = setTimeout(() => { if (!client.connected) { try { client.end(true); } catch (e) {} if (rtClient === client) rtClient = null; rtSetStatus('down'); fin(false); } }, 9000);
+      client.on('connect', () => { rtEverOn = true; rtBrokerIdx = want; rtSetStatus('on');
+        client.subscribe(topic, { qos: 1 }, () => { fin(true); if (rtPending && S.sid === sid) { rtPending = false; rtPush(); } }); });
+      client.on('error', () => { if (!client.connected) fin(false); }); });
+  })();
+  rtConnP = { sid, broker: want, p };
+  try { return await p; } finally { if (rtConnP && rtConnP.p === p) rtConnP = null; } }
 function rtDisconnect() { if (rtClient) { try { rtClient.end(true); } catch (e) {} } rtClient = null; rtSid = null; rtTopic = null; rtKey = null; rtRemote = null; rtSetStatus('off'); }
 async function rtPush() { if (!S.sid || db) return; const sid = S.sid;
-  if (!rtClient || rtSid !== sid) { rtPending = true; rtConnect(sid); return; }
+  if (!rtClient || rtSid !== sid) { rtPending = true; rtConnect(sid).then(ok => { if (!ok && S.sid === sid) rtConnect(sid, 1 - rtBrokerIdx); }); return; }
   if (!rtClient.connected) { rtPending = true; return; }
   if (shBusy) { shAgain = true; return; } shBusy = true;
   try { shNoteDels(); const m = shMerge(shPay(S), rtRemote || {}, true); shApply(m); rtRemote = m;
@@ -597,14 +608,22 @@ async function rtPush() { if (!S.sid || db) return; const sid = S.sid;
   } catch (e) { rtPending = true; toast('실시간 연동 전송 실패 · 연결되면 다시 보낼게'); }
   shBusy = false; if (shAgain) { shAgain = false; rtPush(); } }
 let rtRemoteNames = null;
-async function rtJoin(code) { if ([S, ...S.trips].some(t => t.sid === code)) { toast('이미 같이 쓰는 여행'); return; }
-  toast('코드 확인 중…');
-  const ok = await rtConnect(code); if (!ok) return;
-  const d = (rtRemote && rtSid === code && rtRemote.trip) ? { v: rtRemote, names: rtRemoteNames } : await new Promise(res => { rtJoinWait = { sid: code, res };
-    setTimeout(() => { if (rtJoinWait && rtJoinWait.sid === code) { rtJoinWait = null; res(null); } }, 9000); });
-  if (!d || !d.v || !d.v.trip) { toast('코드 없음 또는 아직 아무도 안 올린 방이야 · 코드 확인해줘'); if (S.sid !== code) rtDisconnect(); return; }
+async function rtJoin(code) {
+  if (S.sid === code) { toast('이미 같이 쓰는 여행이야 · ' + (T().name || '')); return; }
+  const already = S.trips.find(t => t.sid === code);
+  if (already) { switchTrip(already.id); return; }
+  toast('초대 코드 확인 중…');
+  let d = null;
+  for (const broker of [rtBrokerIdx, 1 - rtBrokerIdx]) {
+    const ok = await rtConnect(code, broker); if (!ok) continue;
+    d = (rtRemote && rtSid === code && rtRemote.trip) ? { v: rtRemote, names: rtRemoteNames } : await new Promise(res => { rtJoinWait = { sid: code, res };
+      setTimeout(() => { if (rtJoinWait && rtJoinWait.sid === code) { rtJoinWait = null; res(null); } }, 7000); });
+    if (d && d.v && d.v.trip) break;
+    d = null; rtRemote = null;
+  }
+  if (!d || !d.v || !d.v.trip) { toast('공유 여행을 못 불러왔어 · 코드랑 인터넷 확인하고 다시 참여해줘'); if (S.sid !== code) { rtDisconnect(); if (S.sid) shWatch(); } return; }
   rtRemote = d.v; rtRemoteNames = d.names || {};
-  const cur = pickTrip(S); S.trips = [...S.trips, cur]; TKEYS.forEach(k => delete S[k]); SHK.forEach(k => { if (d.v[k] !== undefined) S[k] = d.v[k]; }); S.dels = d.v.dels || []; S.sid = code; S.journal = {}; S.tid = uid(); fix(S); syncResPlan();
+  const cur = pickTrip(S); S.trips = [...S.trips.filter(t => t.sid !== code), cur]; TKEYS.forEach(k => delete S[k]); SHK.forEach(k => { if (d.v[k] !== undefined) S[k] = d.v[k]; }); S.dels = d.v.dels || []; S.sid = code; S.journal = {}; S.tid = uid(); S.exAdded = 14; fix(S); syncResPlan();
   selDay = homeDay = homeFl = MV = lastImg = null; prefetched = false; page = null; view = 'home'; closeF(); save(); render(); toast((T().name || '여행') + ' 같이 쓰기 시작'); if (!meOf()) setTimeout(whoSheet, 500); }
 const shCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
 const APP_URL = 'https://claude.ai/artifact/K7NmUAvWThS172sfLvTjrc', JOIN0 = ((location.hash + ' ' + location.search).match(/join=([A-Za-z0-9]{6})/) || [])[1];
@@ -629,13 +648,12 @@ ${on ? `<div class="slist" style="padding:16px;text-align:center"><div class="lb
   $('#shcopy') && ($('#shcopy').onclick = () => navigator.share ? navigator.share({ text: inv }).catch(e => { if (e?.name !== 'AbortError') copyText(inv, '초대 메시지 복사 완료'); }) : copyText(inv, '초대 메시지 복사 완료'));
   $('#shoff') && ($('#shoff').onclick = () => { delete S.sid; delete S.dels; try { shUnsub && shUnsub(); } catch (e) {} shUnsub = null; rtDisconnect(); save(); render(); shareSheet(); toast('이 기기 같이 쓰기 해제 완료'); });
   $('#shstart') && ($('#shstart').onclick = async () => { const sid = shCode();
-    if (!db) { S.sid = sid; S.dels = []; shUids = [rtCid]; rtRemote = null; rtRemoteNames = null; save(); shWatch(); rtPending = true; render(); shareSheet(); return; }
+    if (!db) { S.sid = sid; S.dels = []; shUids = [rtCid]; rtRemote = null; rtRemoteNames = null; save(); render(); shareSheet(); toast('공유 여행 올리는 중…'); const ok = await rtConnect(sid) || await rtConnect(sid, 1 - rtBrokerIdx); if (ok) { rtPending = false; await rtPush(); toast('공유 완료 · 코드 보내면 돼'); } else { rtPending = true; toast('연결이 안 돼서 아직 못 올렸어 · 연결되면 자동으로 올라가'); } render(); shareSheet(); return; }
     try { shLastPush = Date.now(); shUids = [uidV]; await db.doc('trips/' + sid).set({ v: JSON.stringify(shPay(S)), t: shLastPush, by: uidV, uids: shUids, names: { [uidV]: meOf() || '' } }); S.sid = sid; S.dels = []; save(); shWatch(); render(); shareSheet(); } catch (e) { toast('같이 쓰기 실패 · 잠시 후 다시 시도'); shErr(e); } });
   $('#shpaste') && ($('#shpaste').onclick = async () => { try { const t = await navigator.clipboard.readText(); const m = (t.toUpperCase().match(/(?:^|[^A-Z0-9])([A-HJ-NP-Z2-9]{6})(?![A-Z0-9])/) || [])[1]; if (m) { $('#shin').value = m; toast('코드 붙여넣기 완료'); } else toast('복사한 내용에 코드 없음'); } catch (e) { toast('붙여넣기 불가 · 칸을 길게 눌러 붙여넣기'); $('#shin').focus(); } });
   $('#shjoin') && ($('#shjoin').onclick = async () => { const raw = ($('#shin').value || '').toUpperCase(), code = (raw.match(/(?:^|[^A-Z0-9])([A-HJ-NP-Z2-9]{6})(?![A-Z0-9])/) || [])[1] || raw.replace(/[^A-Z0-9]/g, ''); if (code.length !== 6) { toast('코드 6자리 입력 필요'); return; }
-    if ([S, ...S.trips].some(t => t.sid === code)) { toast('이미 같이 쓰는 여행'); return; }
     joinTrip(code); }); }
-async function joinTrip(code) { if (!db) return rtJoin(code); if ([S, ...S.trips].some(t => t.sid === code)) { toast('이미 같이 쓰는 여행'); return; }
+async function joinTrip(code) { if (!db) return rtJoin(code); if (S.sid === code) { toast('이미 같이 쓰는 여행이야 · ' + (T().name || '')); return; } const already = S.trips.find(t => t.sid === code); if (already) { switchTrip(already.id); return; }
     try { const sn = await db.doc('trips/' + code).get(); if (!sn.exists) { toast('코드 없음 또는 참여 권한 없음 · 앱 주인에게 편집 권한 요청'); return; } const d = sn.data(), p = JSON.parse(d.v || '{}');
       const cur = pickTrip(S); S.trips = [...S.trips, cur]; TKEYS.forEach(k => delete S[k]); SHK.forEach(k => { if (p[k] !== undefined) S[k] = p[k]; }); S.dels = p.dels || []; S.sid = code; S.journal = {}; S.tid = uid(); fix(S); syncResPlan();
       selDay = homeDay = homeFl = MV = lastImg = null; prefetched = false; page = null; view = 'home'; closeF(); save(); shWatch(); render(); toast((T().name || '여행') + ' 같이 쓰기 시작'); if (!meOf()) setTimeout(whoSheet, 500);
@@ -655,7 +673,9 @@ async function connect() {
     cloud = true; flush(); shWatch(); if (S.sid) shPush(); if (S.sid && !meOf() && !JOIN0) setTimeout(() => { if (!$('#fs.on')) whoSheet(); }, 900); joinPrompt(); if (S.obHide && $('#tourb') && $('#fs.on')) tourClose();
   } catch (e) { db = null; if (S && S.sid) { shWatch(); rtPending = true; } joinPrompt(); }
 }
-function joinPrompt() { if (JOIN0 && ![S, ...S.trips].some(t => t.sid === JOIN0.toUpperCase())) setTimeout(() => { if ($('#fs.on') && $('#tourb')) tourClose(); shareSheet(); const i = $('#shin'); if (i) { i.value = JOIN0.toUpperCase(); i.style.boxShadow = 'inset 0 0 0 2px var(--a1)'; toast('초대 코드 입력 완료 · 참여 누르면 시작'); } }, 600); }
+function joinPrompt() { if (!JOIN0) return; const code = JOIN0.toUpperCase();
+  if (S.sid === code) return;
+  setTimeout(() => { if ($('#fs.on') && $('#tourb')) tourClose(); toast('초대받은 여행 불러오는 중…'); joinTrip(code); }, 600); }
 const photoCache = {};
 const pref = pid => (db && uidV) ? db.doc('data/users/' + uidV + '/planner2').collection('photos').doc(pid) : null;
 async function putPhoto(pid, d) { photoCache[pid] = d; const r = pref(pid); if (r) await r.set({ d }); else try { localStorage.setItem('tp2img_' + pid, d); } catch (e) { toast('저장 공간 부족'); } }
@@ -804,7 +824,7 @@ function newTripSheet() {
   f.addEventListener('input', e => { if (e.target.name === 'bud') { const p = e.target.value.replace(/[^\d]/g, ''); e.target.value = p ? won(+p) : ''; } if (e.target.name === 'start' && f.end.value < f.start.value) f.end.value = f.start.value; upd(); }); upd();
   f.onsubmit = e => { e.preventDefault(); const city = f.city.value.trim().replace(/\s*여행$/, ''); if (!city) return toast('여행지 입력 필요'); if (f.end.value < f.start.value) return toast('날짜 확인 필요 · 도착일이 출발일보다 빠름');
     const c = CITY[city] || [city.match(/^[A-Za-z]/) ? city : 'Trip', '기타'], cur = CUR[c[1]] || 'KRW', mem = [...new Set(f.mem.value.split(/[,，]/).map(x => x.trim()).filter(x => x && !RESERVED.includes(x)))].slice(0, 8);
-    const prev = pickTrip(S); S.trips.push(prev); TKEYS.forEach(k => delete S[k]); const b = blank(); Object.assign(S, b); S.tid = uid();
+    const prev = pickTrip(S); S.trips.push(prev); const keepTrips = S.trips; TKEYS.forEach(k => delete S[k]); const b = blank(); Object.assign(S, b); S.trips = keepTrips; S.tid = uid();
     Object.assign(S.trip, { name: city + ' 여행', en: c[0], start: f.start.value, end: f.end.value, country: c[1], cur, rate: RATE[cur] || 1, members: mem.length ? mem : ['나'] });
     const tot = +f.bud.value.replace(/[^\d]/g, '') || 0; S.budget = [{ cat: '항공', amt: 0 }, { cat: '숙소', amt: 0 }, { cat: '식비', amt: Math.round(tot * .35) }, { cat: '교통', amt: Math.round(tot * .1) }, { cat: '관광', amt: Math.round(tot * .2) }, { cat: '쇼핑', amt: Math.round(tot * .3) }, { cat: '기타', amt: tot - Math.round(tot * .35) - Math.round(tot * .1) - Math.round(tot * .2) - Math.round(tot * .3) }];
     selDay = homeDay = homeFl = MV = lastImg = null; prefetched = false; page = null; view = 'home'; closeF(); save(); render(); toast('새 여행 생성 완료'); }; }
