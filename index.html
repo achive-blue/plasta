@@ -399,96 +399,8 @@ const REC = { 공통: ['여권', '멀티 어댑터', '보조배터리', '충전�
 const PCAT = ['맛집', '카페', '관광', '쇼핑', '체험', '기타'], PAYS = ['현금', '카드', '교통카드', '간편결제', '기타'], BTYPE = ['항공', '숙소', '교통', '투어·체험', '식당', '기타'];
 
 /* ---------- 데이터 ---------- */
-const SAMPLE_V = 11;
-function mkTrip(o) { const G = ['g:#F6C7D6,#E9A3BC 38%,#B86E8E 70%,#4A2A3A', 'g:#FFD9C4,#F5A8B8 45%,#8C5A7A 80%,#3A2230', 'g:#FFE3EC,#F8B6CC 45%,#C87A9A 80%,#5A3044', 'g:#D9E4FF,#B9C6F2 45%,#7A7FB8 80%,#2E2C4A', 'g:#FFE9C9,#FFC59E 45%,#D9826E 80%,#4A2A2A', 'g:#E2D6FF,#C9B3F5 45%,#8F70C0 80%,#352648', 'g:#D3F4EC,#9FDCCB 45%,#4F9A87 80%,#1E3A33'];
-  const d = []; for (let x = pd(o.start); ymd(x) <= o.end; x.setDate(x.getDate() + 1)) d.push(ymd(x));
-  const past = o.end < today(), t = { id: uid(), trip: { name: o.ko + ' 여행', en: o.en, start: o.start, end: o.end, country: o.country, cur: o.cur, rate: o.rate, members: o.mem }, budget: o.budget, settled: {}, trDone: {}, qsHide: !!o.qsHide, autoSettle: !!o.autoSettle, places: o.places || [], todo: o.todo || [], pack: o.pack || { common: [], per: {} } };
-  t.res = (o.res || []).map(r => ({ id: uid(), addr: '', memo: '', code: '', ...r, date: d[r.d] ?? r.date, end: r.e != null ? d[r.e] : r.end }));
-  t.plan = (o.plan || []).map(([di, time, place, lat, lng, memo = '']) => ({ id: uid(), day: d[di], time, place, memo, ...(lat != null ? { lat, lng } : {}), done: past }));
-  { const fl = t.res.filter(r => r.type === '항공').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)), home = fl[0]?.from, used = new Set(), L = (pred, r, role) => { const p = t.plan.find(q => !used.has(q) && pred(q)); if (p) { used.add(p); p.resId = r.id; p.role = role; } };
-    t.res.forEach(r => { if (r.type === '항공') { if (r.from === home) L(q => q.day === arrDay(r) && q.place.includes('공항'), r, 'arr'); else L(q => q.day === r.date && q.place.includes('공항'), r, 'dep'); }
-      else if (r.type === '숙소') { L(q => q.day === r.date && q.place === (r.nameKo || r.name), r, 'in'); L(q => q.day === r.end && q.place === (r.nameKo || r.name), r, 'out'); }
-      else L(q => q.day === r.date && (q.place === r.addr || q.place === r.name), r, 'evt'); }); }
-  t.exp = (o.exp || []).map(([di, item, cat, amt, payer, share = '모두', cur = 'L']) => ({ id: uid(), date: di < 0 ? o.pre : d[di], item, cat, amt, cur, payer, share, pay: '카드', real: 0 }));
-  t.kitty = (o.kitty || []).map(([who, amt, done]) => ({ id: uid(), who, amt, date: done ? o.pre : '', memo: '', done }));
-  t.journal = {}; (o.journal || []).forEach(([di, title, memo, stars, n], k) => { t.journal[d[di]] = { title, memo, stars, photos: Array.from({ length: n }, (_, i) => G[(k * 2 + i) % G.length]) }; });
-  t.ex = true; return t; }
-const EXTRA = () => [
-  mkTrip({ ko: '상하이', en: 'Shanghai', start: '2027-02-26', end: '2027-03-03', country: '중국', cur: 'CNY', rate: 190, mem: ['나', '친구'], pre: '2026-12-01',
-    budget: [{ cat: '항공', amt: 490000 }, { cat: '숙소', amt: 450000 }, { cat: '식비', amt: 500000 }, { cat: '교통', amt: 120000 }, { cat: '관광', amt: 450000 }, { cat: '쇼핑', amt: 800000 }, { cat: '기타', amt: 200000 }],
-    res: [{ type: '항공', d: 0, time: '23:30', arr: '00:45', name: '인천 → 푸둥', from: 'ICN', fromKo: '인천', to: 'PVG', toKo: '푸둥', flight: '심야편', seat: '', price: 490000, payer: '나', paid: '2026-12-01', share: '나', memo: '친구는 부산에서 따로 출발해서 푸둥에서 만남' }, { type: '항공', d: 5, time: '16:30', name: '푸둥 → 인천', from: 'PVG', fromKo: '푸둥', to: 'ICN', toKo: '인천', flight: '귀국편', seat: '' },
-      { type: '숙소', d: 1, e: 5, time: '02:00', endTime: '11:00', name: 'Ji Hotel The Bund Jinling Rd', nameKo: '지호텔 와이탄 진링동루점', room: '트윈', guests: 2, price: 430000, payer: '나', paid: '2026-12-05', share: '모두', perks: '난징동루·와이탄 도보권, 타오바오 택배 수령 가능', addr: '진링동루', memo: '새벽 체크인이라 전날 밤부터 예약' },
-      { type: '교통', d: 1, time: '01:00', name: '공항 픽업 (5인승 세단)', addr: '푸둥 공항', noPlan: true, price: 45000, payer: '친구', paid: '2027-02-10', share: '모두', memo: '친구가 공항에서 기다렸다가 같이 탑승' },
-      { type: '투어·체험', d: 3, time: '08:00', name: '상하이 디즈니랜드 얼리버드', addr: '상하이 디즈니랜드', price: 230000, payer: '나', paid: '2026-12-20', share: '모두', memo: '개장 런, 불꽃놀이까지' },
-      { type: '투어·체험', d: 2, time: '08:30', name: '출장 메이크업 + 치파오 스냅', addr: '예원', price: 160000, payer: '친구', paid: '2027-01-15', share: '모두', memo: '호텔로 메이크업 와서 예원에서 촬영' }],
-    plan: [[0, '21:00', '인천 국제공항', 37.4602, 126.4407, '짐 최대한 가볍게, 캐리어 반은 비우기'],
-      [1, '01:00', '푸둥 공항', 31.1443, 121.8083, '친구랑 만나서 픽업 차량'], [1, '02:00', '지호텔 와이탄 진링동루점', 31.2331, 121.4866, '새벽 체크인 후 기절'], [1, '11:30', '난징동루 보행가', 31.2363, 121.4764, '첫 산책, 길거리 간식'], [1, '13:30', '아디다스 브랜드센터 난징동루', 31.2352, 121.4752, '중티다스 털기'], [1, '16:00', '래플스시티 · 인민광장', 31.2304, 121.4737, '쇼핑'], [1, '18:30', '와이탄', 31.2400, 121.4900, '야경 1회차'], [1, '20:00', '왕바오허 주가', 31.2352, 121.4810, '털게 요리'],
-      [2, '08:30', '지호텔 와이탄 진링동루점', 31.2331, 121.4866, '출장 메이크업'], [2, '10:00', '예원', 31.2272, 121.4921, '치파오 스냅'], [2, '12:30', '남상만두점', 31.2276, 121.4918, '샤오롱바오'], [2, '14:30', '대한민국 임시정부 청사', 31.2177, 121.4772, '여권 지참'], [2, '16:00', '티엔즈팡', 31.2105, 121.4664, '골목 구경'], [2, '18:00', '신천지', 31.2196, 121.4747, '저녁'], [2, '20:00', '우캉루', 31.2072, 121.4380, '왕홍 카페 · 밤 산책'],
-      [3, '08:00', '상하이 디즈니랜드', 31.1440, 121.6570, '개장 런 · 주토피아 먼저'], [3, '21:00', '지호텔 와이탄 진링동루점', 31.2331, 121.4866, '불꽃놀이 보고 복귀'],
-      [4, '10:30', '정안사', 31.2234, 121.4456, '금빛 사원'], [4, '12:00', '난징시루', 31.2290, 121.4560, '치이카와 굿즈 · 점심'], [4, '15:00', '셀프 스튜디오', null, null, 'PhotoWith 위치 확인'], [4, '18:00', '루자쭈이', 31.2397, 121.4998, '동방명주 앞 야경'], [4, '19:30', '상하이 타워', 31.2335, 121.5055, '118층 전망대'], [4, '21:00', '와이탄', 31.2400, 121.4900, '야경 2회차 · 반대편에서'],
-      [5, '10:00', '지호텔 와이탄 진링동루점', 31.2331, 121.4866, '체크아웃 · 타오바오 택배 챙기기'], [5, '11:00', '난징동루 보행가', 31.2363, 121.4764, '마지막 쇼핑'], [5, '13:30', '푸둥 공항', 31.1443, 121.8083, '자기부상열차 · 면세']],
-    exp: [[-1, 'eSIM 2개', '기타', 36000, '나', '모두', 'K'], [-1, '타오바오 선주문', '쇼핑', 120000, '나', '나', 'K']], kitty: [['나', 300000, true], ['친구', 300000, false]],
-    places: [{ id: uid(), name: '치파오 대여샵', cat: '체험', area: '예원', cost: 50000, basis: '1인당', memo: '스냅이랑 같이', visited: false }, { id: uid(), name: '1000 트리즈', cat: '관광', area: '모간산루', cost: 0, basis: '1인당', memo: '사진 스폿', visited: false }, { id: uid(), name: '헤이티 · 나이쉐 밀크티', cat: '카페', area: '난징동루', cost: 6000, basis: '1인당', memo: '', visited: false }],
-    todo: [{ id: uid(), text: '알리페이 실명 인증 + 카드 연결', due: '2027-02-10', done: false }, { id: uid(), text: '디디 앱 세팅', due: '2027-02-20', done: false }, { id: uid(), text: '타오바오 주문 (숙소 주소로)', due: '2027-02-18', done: false }, { id: uid(), text: '디즈니 얼리버드 예매', due: '2026-12-20', done: true }, { id: uid(), text: '출장 메이크업·스냅 예약', due: '2027-01-15', done: true }, { id: uid(), text: '공항 픽업 예약', due: '2027-02-10', done: true }],
-    pack: { common: [{ id: uid(), item: '보조배터리', who: '나', done: false }, { id: uid(), item: '휴지·물티슈', who: '친구', done: false }, { id: uid(), item: '접이식 보조 가방', who: '나', done: false }], per: { 나: [{ id: uid(), item: '여권', done: false }, { id: uid(), item: '반쯤 빈 캐리어', done: false }], 친구: [{ id: uid(), item: '여권', done: false }] } } }),
-  mkTrip({ ko: '다낭', en: 'Da Nang', start: '2027-05-01', end: '2027-05-04', country: '베트남', cur: 'VND', rate: .055, mem: ['나', '엄마', '아빠'], pre: '2027-01-05',
-    budget: [{ cat: '항공', amt: 1200000 }, { cat: '숙소', amt: 600000 }, { cat: '식비', amt: 300000 }, { cat: '교통', amt: 100000 }, { cat: '관광', amt: 300000 }],
-    res: [{ type: '항공', d: 0, time: '19:40', arr: '22:30', name: '인천 → 다낭', from: 'ICN', fromKo: '인천', to: 'DAD', toKo: '다낭', flight: 'VJ961', seat: '7A·B·C', price: 1050000, payer: '나', paid: '2027-01-05', share: '모두' }, { type: '항공', d: 3, time: '23:30', name: '다낭 → 인천', from: 'DAD', fromKo: '다낭', to: 'ICN', toKo: '인천', flight: 'VJ960', seat: '7A·B·C' }, { type: '숙소', d: 0, e: 3, time: '14:00', endTime: '12:00', name: 'My Khe Beach Resort', nameKo: '미케 비치 리조트', room: '패밀리', guests: 3, price: 560000, payer: '나', paid: '2027-01-06', share: '모두', perks: '조식 포함, 오션뷰, 수영장', addr: '미케 비치' }],
-    plan: [[0, '23:00', '다낭 공항', 16.0439, 108.1994, '그랩'], [0, '23:40', '미케 비치 리조트', 16.0544, 108.2470],
-      [1, '09:00', '미케 비치', 16.0600, 108.2475, '아침 산책'], [1, '11:00', '한시장', 16.0686, 108.2241, '아오자이 맞춤'], [1, '13:00', '콩카페', 16.0681, 108.2240, '코코넛 커피'], [1, '15:00', '다낭 대성당', 16.0667, 108.2232, '핑크 성당'], [1, '18:00', '손짜 반도 린응사', 16.1005, 108.2775, '해수관음상'], [1, '21:00', '용다리', 16.0612, 108.2272, '불쇼 (주말)'],
-      [2, '08:30', '바나힐', 15.9977, 107.9886, '골든브릿지'], [2, '17:00', '호이안 올드타운', 15.8801, 108.3380, '등불'], [2, '19:30', '투본강 소원배', 15.8769, 108.3285, '소원등'],
-      [3, '10:00', '오행산', 16.0036, 108.2638, '동굴'], [3, '14:00', '미케 비치 리조트', 16.0544, 108.2470, '레이트 체크아웃'], [3, '18:00', '롯데마트 다낭', 16.0337, 108.2297, '선물'], [3, '21:30', '다낭 공항', 16.0439, 108.1994]] }),
-  mkTrip({ ko: '오사카', en: 'Osaka', start: '2026-10-02', end: '2026-10-05', country: '일본', cur: 'JPY', rate: 9.2, mem: ['나', '민지'], pre: '2026-08-20', qsHide: true, autoSettle: true,
-    budget: [{ cat: '항공', amt: 500000 }, { cat: '숙소', amt: 400000 }, { cat: '식비', amt: 400000 }, { cat: '교통', amt: 120000 }, { cat: '관광', amt: 250000 }, { cat: '쇼핑', amt: 300000 }],
-    res: [{ type: '항공', d: 0, time: '08:30', arr: '10:15', name: '인천 → 간사이', from: 'ICN', fromKo: '인천', to: 'KIX', toKo: '간사이', flight: 'LJ211', seat: '12A·B', code: 'OSA001', price: 472000, payer: '나', paid: '2026-08-20', share: '모두' }, { type: '항공', d: 3, time: '19:40', name: '간사이 → 인천', from: 'KIX', fromKo: '간사이', to: 'ICN', toKo: '인천', flight: 'LJ212', seat: '12A·B', code: 'OSA001' },
-      { type: '숙소', d: 0, e: 3, time: '15:00', endTime: '11:00', name: 'Namba Oriental Hotel', nameKo: '난바 오리엔탈 호텔', room: '트윈', guests: 2, price: 386000, payer: '민지', paid: '2026-08-22', share: '모두', perks: '난바역 도보 3분, 대욕장', addr: '난바', code: 'NOH-2210' }, { type: '투어·체험', d: 1, time: '08:30', name: '유니버설 스튜디오 재팬', addr: '유니버설 스튜디오 재팬', price: 236000, payer: '나', paid: '2026-09-01', share: '모두', code: 'USJ-7781' }],
-    plan: [[0, '11:30', '간사이 공항', 34.4320, 135.2304, '라피트 탑승'], [0, '13:00', '난바 오리엔탈 호텔', 34.6659, 135.5009, '짐 맡기기'], [0, '14:00', '도톤보리', 34.6687, 135.5013, '글리코 사인'], [0, '16:30', '신사이바시', 34.6748, 135.5012, '쇼핑'], [0, '19:00', '구로몬 시장', 34.6653, 135.5068, '해산물'],
-      [1, '08:30', '유니버설 스튜디오 재팬', 34.6654, 135.4323, '닌텐도 월드 입장 확약권'], [1, '20:00', '우메다 스카이 빌딩', 34.7053, 135.4896, '공중정원 야경'],
-      [2, '09:30', '후시미 이나리 신사', 34.9671, 135.7727, '아침 일찍'], [2, '12:30', '기요미즈데라', 34.9949, 135.7850], [2, '14:30', '니넨자카', 34.9983, 135.7808, '말차 디저트'], [2, '17:30', '기온', 35.0037, 135.7754, '저녁 산책'],
-      [3, '10:00', '오사카성', 34.6873, 135.5262], [3, '13:00', '쿠로몬 시장', 34.6653, 135.5068, '마지막 스시'], [3, '16:30', '간사이 공항', 34.4320, 135.2304, '면세점']],
-    exp: [[0, '라피트 2명', '교통', 2980, '나'], [0, '이코카 충전', '교통', 2000, '민지', '민지'], [0, '도톤보리 타코야키', '식비', 800, '민지'], [0, '이치란 라멘', '식비', 2160, '나'], [0, '구로몬 해산물 꼬치', '식비', 3400, '민지'], [0, '돈키호테', '쇼핑', 8600, '민지', '정산 안 함'],
-      [1, 'USJ 굿즈', '쇼핑', 6400, '나', '나'], [1, 'USJ 점심', '식비', 3800, '민지'], [1, '우메다 공중정원', '관광', 3000, '나'], [1, '야키니쿠 저녁', '식비', 7800, '민지'],
-      [2, '교토행 게이한 전철', '교통', 1260, '나'], [2, '니넨자카 말차 파르페', '식비', 3200, '나'], [2, '기요미즈데라 입장', '관광', 800, '민지'], [2, '기온 오반자이', '식비', 6400, '나'],
-      [3, '오사카성 천수각', '관광', 1200, '민지'], [3, '마지막 스시', '식비', 5600, '나'], [3, '면세 화장품', '쇼핑', 12800, '민지', '민지']],
-    kitty: [['나', 50000, true], ['민지', 50000, true]],
-    journal: [[0, '도톤보리 네온 보고 기절', '타코야키 입천장 다 데임. 구로몬 꼬치 최고', 5, 3], [1, '닌텐도 월드에서 애처럼 놀았음', '마리오카트 두 번 탐. 공중정원 야경까지 완벽', 5, 3], [2, '교토 당일치기 도리이 끝도 없음', '니넨자카 말차 파르페 인생 디저트', 5, 3], [3, '오사카성 보고 마지막 스시', '면세점에서 지갑 마지막으로 털림', 4, 2]] }),
-  mkTrip({ ko: '타이베이', en: 'Taipei', start: '2026-06-12', end: '2026-06-15', country: '대만', cur: 'TWD', rate: 43, mem: ['나', '민지', '서연'], pre: '2026-04-02', qsHide: true, autoSettle: true,
-    budget: [{ cat: '항공', amt: 900000 }, { cat: '숙소', amt: 450000 }, { cat: '식비', amt: 400000 }, { cat: '교통', amt: 100000 }, { cat: '관광', amt: 150000 }, { cat: '쇼핑', amt: 250000 }],
-    res: [{ type: '항공', d: 0, time: '08:50', arr: '10:30', name: '인천 → 타오위안', from: 'ICN', fromKo: '인천', to: 'TPE', toKo: '타오위안', flight: 'CI161', seat: '41A·B·C', code: 'TPE612', price: 840000, payer: '민지', paid: '2026-04-02', share: '모두' }, { type: '항공', d: 3, time: '18:20', name: '타오위안 → 인천', from: 'TPE', fromKo: '타오위안', to: 'ICN', toKo: '인천', flight: 'CI162', seat: '41A·B·C', code: 'TPE612' },
-      { type: '숙소', d: 0, e: 3, time: '15:00', endTime: '11:00', name: 'Ximen Boutique Hotel', nameKo: '시먼 부티크 호텔', room: '트리플', guests: 3, price: 420000, payer: '서연', paid: '2026-04-05', share: '모두', perks: '시먼역 도보 1분, 조식 포함', addr: '시먼딩', code: 'XMB-0612' }, { type: '투어·체험', d: 1, time: '09:00', name: '예스진지 버스 투어', addr: '타이베이역', price: 135000, payer: '나', paid: '2026-05-10', share: '모두', code: 'YSJ-331' }],
-    plan: [[0, '11:30', '타오위안 공항', 25.0797, 121.2342, 'MRT로 시내'], [0, '13:00', '시먼 부티크 호텔', 25.0420, 121.5080, '짐 맡기기'], [0, '14:00', '시먼딩', 25.0422, 121.5079, '버블티'], [0, '16:30', '중정기념당', 25.0349, 121.5217, '근위병 교대'], [0, '19:00', '스린 야시장', 25.0880, 121.5241, '지파이'],
-      [1, '09:00', '예류 지질공원', 25.2069, 121.6905, '여왕머리 바위'], [1, '12:30', '스펀', 25.0441, 121.7745, '천등 날리기'], [1, '15:00', '진과스 황금박물관', 25.1081, 121.8573], [1, '17:30', '지우펀', 25.1092, 121.8452, '홍등 거리'],
-      [2, '10:00', '융캉제', 25.0330, 121.5297, '딘타이펑'], [2, '13:30', '화산 1914 문화창의산업원구', 25.0441, 121.5292], [2, '16:00', '샹산', 25.0273, 121.5767, '101 뷰'], [2, '18:30', '타이베이 101', 25.0340, 121.5645, '전망대'], [2, '20:30', '라오허제 야시장', 25.0509, 121.5775, '후자오빙'],
-      [3, '10:00', '디화제', 25.0560, 121.5099, '펑리수 쇼핑'], [3, '15:30', '타오위안 공항', 25.0797, 121.2342]],
-    exp: [[0, 'MRT 이지카드 충전', '교통', 1500, '나', '모두'], [0, '시먼딩 버블티 세 잔', '식비', 210, '서연'], [0, '아종면선', '식비', 255, '민지'], [0, '스린 야시장 먹방', '식비', 860, '나'],
-      [1, '천등 날리기', '관광', 300, '서연'], [1, '지우펀 아메이차루', '식비', 1200, '민지'], [1, '지우펀 땅콩아이스크림', '식비', 150, '나'],
-      [2, '딘타이펑', '식비', 2380, '서연'], [2, '융캉제 망고빙수', '식비', 540, '나'], [2, '타이베이 101 전망대', '관광', 1800, '민지'], [2, '라오허제 후자오빙', '식비', 300, '서연'], [2, '화산 굿즈', '쇼핑', 1280, '민지', '민지'],
-      [3, '디화제 펑리수', '쇼핑', 1500, '나', '나'], [3, '공항 MRT', '교통', 480, '서연']],
-    kitty: [], journal: [[0, '야시장 지파이 얼굴만 함', '버블티 하루에 세 잔 마심. 근위병 교대식 각 잡힘', 5, 3], [1, '천등에 소원 적어서 날림', '지우펀 홍등 센과 치히로 그 자체. 비 와서 더 분위기', 5, 3], [2, '101 일몰이랑 라오허제까지 완주', '딘타이펑 샤오롱바오 3판 클리어', 5, 3], [3, '펑리수 털고 귀국', '다음엔 타이난 가자고 약속함', 4, 2]] }),
-  mkTrip({ ko: '방콕', en: 'Bangkok', start: '2025-12-20', end: '2025-12-24', country: '태국', cur: 'THB', rate: 39, mem: ['나', '서연'], pre: '2025-10-15', qsHide: true, autoSettle: true,
-    budget: [{ cat: '항공', amt: 800000 }, { cat: '숙소', amt: 400000 }, { cat: '식비', amt: 300000 }, { cat: '교통', amt: 80000 }, { cat: '관광', amt: 150000 }, { cat: '쇼핑', amt: 300000 }],
-    res: [{ type: '항공', d: 0, time: '18:30', arr: '22:20', name: '인천 → 수완나품', from: 'ICN', fromKo: '인천', to: 'BKK', toKo: '수완나품', flight: 'TG657', seat: '33A·B', code: 'BKK1220', price: 760000, payer: '서연', paid: '2025-10-15', share: '모두' }, { type: '항공', d: 4, time: '23:40', name: '수완나품 → 인천', from: 'BKK', fromKo: '수완나품', to: 'ICN', toKo: '인천', flight: 'TG656', seat: '33A·B', code: 'BKK1220' },
-      { type: '숙소', d: 0, e: 4, time: '14:00', endTime: '12:00', name: 'Riverside Siam Hotel', nameKo: '리버사이드 시암 호텔', room: '디럭스 리버뷰', guests: 2, price: 380000, payer: '나', paid: '2025-10-16', share: '모두', perks: '루프탑 수영장, 셔틀보트', addr: '사판탁신', code: 'RSH-1220' }],
-    plan: [[0, '23:30', '수완나품 공항', 13.6900, 100.7501, '그랩 호출'],
-      [1, '09:00', '왕궁', 13.7500, 100.4913, '긴 바지 필수'], [1, '11:30', '왓 포', 13.7465, 100.4930, '와불'], [1, '15:00', '왓 아룬', 13.7437, 100.4889, '일몰'], [1, '19:00', '아시아티크', 13.7046, 100.5034, '관람차'],
-      [2, '10:00', '짜뚜짝 시장', 13.7999, 100.5502, '주말만'], [2, '15:00', '헬스랜드 스파', 13.7285, 100.5265, '타이 마사지 2시간'], [2, '19:30', '쩟페어 야시장', 13.7657, 100.5689, '랭쎕'],
-      [3, '11:00', '아이콘시암', 13.7266, 100.5106], [3, '16:00', '시암 파라곤', 13.7462, 100.5347], [3, '20:00', '카오산로드', 13.7589, 100.4974, '팟타이'],
-      [4, '10:00', '짐 톰슨 하우스', 13.7493, 100.5283], [4, '13:00', '룸피니 공원', 13.7314, 100.5414, '왕도마뱀'], [4, '20:30', '수완나품 공항', 13.6900, 100.7501]],
-    exp: [[0, '공항 그랩', '교통', 420, '서연'], [0, '심카드 2개', '기타', 598, '나', '모두'],
-      [1, '왕궁 입장', '관광', 1000, '나'], [1, '왓 포 입장', '관광', 600, '서연'], [1, '수상버스', '교통', 60, '서연'], [1, '아시아티크 저녁', '식비', 1280, '나'],
-      [2, '짜뚜짝 쇼핑', '쇼핑', 2400, '서연', '서연'], [2, '코코넛 아이스크림', '식비', 100, '나'], [2, '헬스랜드 마사지', '관광', 2200, '나'], [2, '쩟페어 랭쎕', '식비', 650, '서연'],
-      [3, '아이콘시암 푸드코트', '식비', 680, '서연'], [3, '시암 파라곤 쇼핑', '쇼핑', 3900, '나', '나'], [3, '카오산 팟타이', '식비', 180, '나'], [3, '카오산 툭툭', '교통', 200, '서연'],
-      [4, '짐 톰슨 하우스', '관광', 400, '서연'], [4, '마지막 쏨땀', '식비', 360, '나'], [4, '공항 그랩', '교통', 450, '나']],
-    kitty: [], journal: [[0, '밤 비행기로 방콕 도착', '그랩 타고 호텔 가는데 야경 미쳤음', 4, 1], [1, '왓 아룬 일몰 레전드', '왕궁은 더웠지만 미쳤음. 아시아티크 관람차 타고 마무리', 5, 3], [2, '짜뚜짝에서 길 잃음', '마사지 받고 부활. 랭쎕 손으로 뜯어먹음', 4, 3], [3, '쇼핑 데이', '카오산 팟타이 60밧 실화', 4, 2], [4, '룸피니에서 왕도마뱀 만남', '마지막 날까지 알차게 털고 귀국', 4, 2]] }),
-  mkTrip({ ko: '파리', en: 'Paris', start: '2027-09-10', end: '2027-09-16', country: '프랑스', cur: 'EUR', rate: 1500, mem: ['나'], pre: '2027-03-01',
-    budget: [{ cat: '항공', amt: 1600000 }, { cat: '숙소', amt: 1200000 }, { cat: '식비', amt: 600000 }, { cat: '관광', amt: 300000 }, { cat: '쇼핑', amt: 500000 }],
-    res: [{ type: '항공', d: 0, time: '13:20', arr: '19:10', name: '인천 → 파리', from: 'ICN', fromKo: '인천', to: 'CDG', toKo: '파리', flight: 'KE901', seat: '45K', price: 1480000, payer: '나', paid: '2027-03-01', share: '모두' }, { type: '항공', d: 6, time: '21:00', name: '파리 → 인천', from: 'CDG', fromKo: '파리', to: 'ICN', toKo: '인천', flight: 'KE902', seat: '45K' }],
-    plan: [[0, '19:10', '파리 공항', 49.0097, 2.5479, 'RER B'], [1, '09:30', '루브르 박물관', 48.8606, 2.3376, '모나리자 줄 서기'], [1, '13:00', '튈르리 정원', 48.8635, 2.3275], [1, '15:00', '오랑주리 미술관', 48.8638, 2.3226, '수련'], [1, '17:00', '콩코르드 광장', 48.8656, 2.3212], [1, '19:00', '에펠탑', 48.8584, 2.2945, '반짝이는 정각'],
-      [2, '10:00', '몽마르트르', 48.8867, 2.3431], [2, '12:00', '사크레쾨르 대성당', 48.8867, 2.3431], [2, '15:00', '오페라 가르니에', 48.8720, 2.3316], [2, '17:00', '갤러리 라파예트', 48.8738, 2.3320, '옥상 뷰'],
-      [3, '09:00', '베르사유 궁전', 48.8049, 2.1204, '정원까지'], [4, '10:00', '마레 지구', 48.8590, 2.3620, '빈티지'], [4, '13:00', '퐁피두 센터', 48.8607, 2.3522], [4, '16:00', '노트르담 대성당', 48.8530, 2.3499], [4, '18:00', '셰익스피어 앤 컴퍼니', 48.8526, 2.3471], [5, '10:00', '오르세 미술관', 48.8600, 2.3266], [5, '19:30', '센강 유람선', 48.8606, 2.2950, '바토무슈'], [6, '18:00', '파리 공항', 49.0097, 2.5479]] })
-];
-
-const sample = () => { const o = sample0(); o.exAdded = 13; const od = ['2026-10-03', '2026-10-04', '2026-10-05']; o.trips = []; o.trips.push(...EXTRA()); o.trips.forEach(t => { t.res.forEach(r => { if (+r.price > 0 && r.payer) t.exp.push({ id: uid(), date: r.paid, item: r.type === '숙소' ? (r.nameKo || r.name) : r.name, cat: r.type === '항공' ? '항공' : r.type === '숙소' ? '숙소' : '관광', amt: +r.price, cur: 'K', payer: r.payer, share: r.share || '모두', pay: '카드', real: 0, resId: r.id }); }); }); const R = t => o.res.find(t), link = (pl, r, role) => { const p = o.plan.find(x => !x.resId && x.place === pl && (role !== 'out' || x.day === r.end) && (role !== 'in' || x.day === r.date)); if (p && r) { p.resId = r.id; p.role = role; } };
+const SAMPLE_V = 12;
+const sample = () => { const o = sample0(); o.exAdded = 14; o.trips = []; const R = t => o.res.find(t), link = (pl, r, role) => { const p = o.plan.find(x => !x.resId && x.place === pl && (role !== 'out' || x.day === r.end) && (role !== 'in' || x.day === r.date)); if (p && r) { p.resId = r.id; p.role = role; } };
   link('나리타 국제공항', R(r => r.flight === 'KE705'), 'arr'); link('나리타 국제공항', R(r => r.flight === 'KE706'), 'dep'); link('아사쿠사 호텔', R(r => r.type === '숙소'), 'in'); link('아사쿠사 호텔', R(r => r.type === '숙소'), 'out'); link('팀랩 플래닛', R(r => r.name === '팀랩 플래닛 도쿄'), 'evt'); link('시부야 스카이', R(r => r.name === '시부야 스카이'), 'evt'); o.res.forEach(r => { if (+r.price > 0 && r.payer && r.payer !== '결제 전') { const cat = r.type === '항공' ? '항공' : r.type === '숙소' ? '숙소' : '관광'; o.exp.push({ id: uid(), date: r.paid, item: r.type === '숙소' ? (r.nameKo || r.name) : r.name, cat, amt: +r.price, cur: 'K', payer: r.payer, share: r.share, pay: '카드', real: 0, resId: r.id }); } }); return o; };
 const sample0 = () => {
   const m = ['나', '민지', '서연'], d = ['2027-03-12', '2027-03-13', '2027-03-14', '2027-03-15'];
@@ -739,7 +651,7 @@ async function connect() {
     if (!db || !uidV) { db = null; if (S.sid) { shWatch(); rtPending = true; } joinPrompt(); return; }
     ref = db.doc('data/users/' + uidV + '/planner2');
     const snap = await ref.get();
-    if (snap.exists) { const d = snap.data(), r = JSON.parse(d.v || 'null'); if (r && (!S.t || (d.t || 0) >= S.t)) { S = fix(r); if (S.sample && S.sv !== SAMPLE_V) { S = { ...sample(), theme: S.theme || 'pink' }; dirty = true; } if (addExamples()) dirty = true; local(true); render(); } else dirty = true; } else dirty = true;
+    if (snap.exists) { const d = snap.data(), r = JSON.parse(d.v || 'null'); if (r && (!S.t || (d.t || 0) >= S.t)) { S = fix(r); if (S.sample && S.sv !== SAMPLE_V) { S.sv = SAMPLE_V; dirty = true; } if (addExamples()) dirty = true; local(true); render(); } else dirty = true; } else dirty = true;
     cloud = true; flush(); shWatch(); if (S.sid) shPush(); if (S.sid && !meOf() && !JOIN0) setTimeout(() => { if (!$('#fs.on')) whoSheet(); }, 900); joinPrompt(); if (S.obHide && $('#tourb') && $('#fs.on')) tourClose();
   } catch (e) { db = null; if (S && S.sid) { shWatch(); rtPending = true; } joinPrompt(); }
 }
@@ -840,7 +752,22 @@ const THEMES = {"pink": {"ko": "기본 핑크", "en": "Soft Pink", "v": {"a0": "
 function applyTheme(k) { const t = THEMES[k] || THEMES.pink, r = document.documentElement.style; for (const [n, v] of Object.entries(t.v)) r.setProperty('--' + n, v); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t.v.bg1; }
 
 /* ---------- 여러 여행 ---------- */
-function addExamples() { if (S.exAdded >= 13) return false; const all = sample().trips, exN = new Set(all.map(t => t.trip.name)), gOnly = t => Object.values(t.journal || {}).every(j => (j.photos || []).every(p => String(p).startsWith('g:'))), isEx = t => !!t.ex || (exN.has(t.trip && t.trip.name) && gOnly(t)); S.trips = S.trips.filter(t => !isEx(t)); if (isEx(S)) { const nt = all.find(t => t.trip.name === S.trip.name); if (nt) { TKEYS.forEach(k => delete S[k]); Object.assign(S, nt); S.tid = nt.id; delete S.id; S.ex = true; fix(S); syncResPlan(); selDay = homeDay = null; } } const have = new Set([S.trip.name, ...S.trips.map(t => t.trip.name)]), ex = all.filter(t => !have.has(t.trip.name)); ex.forEach(t => { t.ex = true; S.trips.push(t); }); S.exAdded = 13; S.t = Date.now(); return true; }
+function addExamples() { if (S.exAdded >= 14) return false;
+  const REMOVED = new Set(['상하이 여행', '다낭 여행', '오사카 여행', '타이베이 여행', '방콕 여행', '파리 여행']);
+  const photosOf = t => Object.values(t.journal || {}).flatMap(j => (j && j.photos) || []);
+  const adopted = t => !!t.sid || photosOf(t).some(x => !String(x).startsWith('g:'));
+  const isTokyoEx = t => !!t && !!t.trip && t.trip.name === '도쿄 여행' && !!(t.sample || t.ex) && !adopted(t);
+  const isRemovedEx = t => { if (!t || !t.trip || adopted(t) || isTokyoEx(t)) return false; if (t.ex) return true; return REMOVED.has(t.trip.name) && photosOf(t).length > 0; };
+  S.trips = (Array.isArray(S.trips) ? S.trips : []).filter(t => !isRemovedEx(t));
+  let seenTokyo = isTokyoEx(S);
+  S.trips = S.trips.filter(t => { if (!isTokyoEx(t)) return true; if (seenTokyo) return false; seenTokyo = true; t.sv = SAMPLE_V; return true; });
+  if (isRemovedEx(S)) {
+    const own = S.trips.find(t => !isTokyoEx(t)), tokyo = S.trips.find(isTokyoEx), tg = own || tokyo;
+    if (tg) { S.trips = S.trips.filter(t => t !== tg); TKEYS.forEach(k => delete S[k]); Object.assign(S, tg); S.tid = tg.id; delete S.id; }
+    else { const th = S.theme, keep = S.trips, nt = sample(); TKEYS.forEach(k => delete S[k]); Object.assign(S, nt); if (th) S.theme = th; S.trips = keep; }
+    fix(S); syncResPlan(); selDay = homeDay = homeFl = null;
+  }
+  S.exAdded = 14; S.t = Date.now(); return true; }
 
 const TKEYS = ['trip', 'budget', 'exp', 'plan', 'places', 'res', 'pack', 'todo', 'settled', 'kitty', 'journal', 'trDone', 'sample', 'sv', 'qsHide', 'autoSettle', 'ex', 'sid', 'dels', 'me'];
 const pickTrip = o => { const t = { id: o.tid || o.id }; TKEYS.forEach(k => { if (o[k] !== undefined) t[k] = o[k]; }); return t; };
@@ -1628,7 +1555,7 @@ $$('.opt[data-add]').forEach(b => b.onclick = () => { $('#sheet').classList.remo
   setTimeout(() => { if (k === '지출') ED.exp(); else if (k === '일정') ED.plan(null, ds.includes(today()) ? today() : selDay || ds[0]); else if (k === '장소') ED.places(); else if (k === '기록') { const J = S.journal, d = ds.find(d => !(J[d] && (J[d].photos?.length || J[d].title || J[d].memo))) || ds[0]; view = 'rec'; page = null; render(); jedit(d); } else if (k === '예약') chooseRes(); }, 120); });
 $$('#nav span').forEach(s => s.onclick = () => { const O = NAVORD(), a = O.indexOf(page || view), b = O.indexOf(s.dataset.go); if (b !== a) slideDir = b > a ? 'r' : 'l'; go(s.dataset.go); });
 
-S = fix(local() || sample()); setTimeout(() => { syncResPlan(); render(); }, 0); if (S.sample && S.sv !== SAMPLE_V) S = { ...sample(), theme: S.theme || 'pink' }; if (addExamples()) local(true);
+S = fix(local() || sample()); setTimeout(() => { syncResPlan(); render(); }, 0); if (S.sample && S.sv !== SAMPLE_V) S.sv = SAMPLE_V; if (addExamples()) local(true);
 const h0 = location.hash.slice(1); if (V[h0]) view = h0;
 if (!S.obHide) { tourHold = true; tour(0); }
 render();
