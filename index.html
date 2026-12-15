@@ -400,7 +400,7 @@ const PCAT = ['맛집', '카페', '관광', '쇼핑', '체험', '기타'], PAYS 
 
 /* ---------- 데이터 ---------- */
 const SAMPLE_V = 12;
-const sample = () => { const o = sample0(); o.exAdded = 14; o.trips = []; const R = t => o.res.find(t), link = (pl, r, role) => { const p = o.plan.find(x => !x.resId && x.place === pl && (role !== 'out' || x.day === r.end) && (role !== 'in' || x.day === r.date)); if (p && r) { p.resId = r.id; p.role = role; } };
+const sample = () => { const o = sample0(); o.exAdded = 14; o.trips = []; delete o.sid; delete o.dels; const R = t => o.res.find(t), link = (pl, r, role) => { const p = o.plan.find(x => !x.resId && x.place === pl && (role !== 'out' || x.day === r.end) && (role !== 'in' || x.day === r.date)); if (p && r) { p.resId = r.id; p.role = role; } };
   link('나리타 국제공항', R(r => r.flight === 'KE705'), 'arr'); link('나리타 국제공항', R(r => r.flight === 'KE706'), 'dep'); link('아사쿠사 호텔', R(r => r.type === '숙소'), 'in'); link('아사쿠사 호텔', R(r => r.type === '숙소'), 'out'); link('팀랩 플래닛', R(r => r.name === '팀랩 플래닛 도쿄'), 'evt'); link('시부야 스카이', R(r => r.name === '시부야 스카이'), 'evt'); o.res.forEach(r => { if (+r.price > 0 && r.payer && r.payer !== '결제 전') { const cat = r.type === '항공' ? '항공' : r.type === '숙소' ? '숙소' : '관광'; o.exp.push({ id: uid(), date: r.paid, item: r.type === '숙소' ? (r.nameKo || r.name) : r.name, cat, amt: +r.price, cur: 'K', payer: r.payer, share: r.share, pay: '카드', real: 0, resId: r.id }); } }); return o; };
 const sample0 = () => {
   const m = ['나', '민지', '서연'], d = ['2027-03-12', '2027-03-13', '2027-03-14', '2027-03-15'];
@@ -469,7 +469,10 @@ function fix(s) { if (!s || typeof s !== 'object' || Array.isArray(s)) s = {}; c
   if (!Array.isArray(s.pack.common)) s.pack.common = []; if (!s.pack.per || typeof s.pack.per !== 'object' || Array.isArray(s.pack.per)) s.pack.per = {};
   ['journal','settled','trDone'].forEach(k => { if (!s[k] || typeof s[k] !== 'object' || Array.isArray(s[k])) s[k] = {}; });
   if (!Array.isArray(s.trip.members) || !s.trip.members.length) s.trip.members = ['나'];
-  s.trip.en ??= 'Trip'; s.tid ??= uid(); try { linkFlights(s); } catch (e) {} return s; }
+  s.trip.en ??= 'Trip'; s.tid ??= uid();
+  const normSid = o => { if (!o || typeof o !== 'object') return; if (o.sample || o.ex) { delete o.sid; delete o.dels; } else if (o.sid) o.sid = String(o.sid).trim().toUpperCase(); };
+  normSid(s); (s.trips || []).forEach(normSid);
+  try { linkFlights(s); } catch (e) {} return s; }
 const RESERVED = ['공금', '모두', '정산 안 함'];
 const cleanId = v => String(v ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || uid();
 function sanitizeState(r) { const walk = o => { if (!o || typeof o !== 'object') return;
@@ -494,7 +497,7 @@ let S, db = null, ref = null, uidV = null, cloud = false, saveT = null, saving =
 let localWarnAt = 0;
 function local(set) { try { if (set) { localStorage.setItem('tp2', JSON.stringify(S)); return true; } return JSON.parse(localStorage.getItem('tp2') || 'null'); }
   catch (e) { if (set && Date.now() - localWarnAt > 30000) { localWarnAt = Date.now(); try { toast('저장 공간이 부족해서 이 기기에 저장이 안 됐어 · 백업 복사해줘'); } catch (e2) {} } return null; } }
-function save() { S.t = Date.now(); local(true); dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 800); if (S.sid) { clearTimeout(shT); shT = setTimeout(shPush, 900); } }
+function save() { S.t = Date.now(); local(true); dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 800); if (S.sid) { clearTimeout(shT); shT = setTimeout(() => { shPush(); if (db) rtSchedulePush(400); }, 900); } }
 /* ---------- 같이 쓰기 (여행별 공유 저장소) ---------- */
 const SHK = ['trip', 'budget', 'exp', 'plan', 'places', 'res', 'pack', 'todo', 'settled', 'kitty', 'trDone'], IDK = ['exp', 'plan', 'places', 'res', 'todo', 'kitty'];
 let shT = null, shUnsub = null, shBase = null, shBusy = false, shAgain = false, shLastPush = 0, shUids = [];
@@ -521,32 +524,37 @@ function shMerge(loc, rem, localWins) { const dels = new Set([...(loc.dels || []
     else o[k] = localWins ? (a !== undefined ? a : b) : (b !== undefined ? b : a); });
   return o; }
 function shApply(m) { SHK.forEach(k => { if (m[k] !== undefined) S[k] = m[k]; }); S.dels = m.dels; shBase = shIds(S); fix(S); local(true); dirty = true; clearTimeout(saveT); saveT = setTimeout(flush, 800); }
-async function shPush() { if (!S.sid) return; if (!db) return rtPush(); if (shBusy) { shAgain = true; return; } shBusy = true; const sid = S.sid;
+async function shPush() { if (!S.sid) return; if (!db) return rtPush(); rtSchedulePush(600); if (shBusy) { shAgain = true; return; } shBusy = true; const sid = S.sid;
   try { const r = db.doc('trips/' + sid), sn = await r.get(); if (S.sid !== sid) return; shNoteDels(); const d = sn.exists ? sn.data() : null, rem = d ? JSON.parse(d.v || '{}') : {}, m = shMerge(shPay(S), rem, true); if (rem.unlisted) m.unlisted = true;
     shUids = [...new Set([...(d?.uids || []), uidV])]; shLastPush = Date.now(); await r.set({ v: JSON.stringify(m), t: shLastPush, by: uidV, uids: shUids, names: { ...(d?.names || {}), [uidV]: meOf() || '' } }); shApply(m);
   } catch (e) { shErr(e); } shBusy = false; if (shAgain) { shAgain = false; shPush(); } }
 function shErr(e) { const c = e && e.code; if (c === 'permission_denied' || c === 'forbidden' || /permission/i.test(e?.message || '')) { toast('편집 권한 필요 · 앱 주인에게 요청'); return true; } return false; }
-function shWatch() { try { shUnsub && shUnsub(); } catch (e) {} shUnsub = null; if (!S.sid) { rtDisconnect(); return; } shBase = shIds(S); if (!db) { const sid0 = S.sid; rtConnect(sid0).then(async ok => { if (!ok && S.sid === sid0) ok = await rtConnect(sid0, 1 - rtBrokerIdx); if (ok && S.sid === sid0) rtSchedulePush(2500); }); return; } rtDisconnect(); const sid = S.sid;
+function shWatch() { try { shUnsub && shUnsub(); } catch (e) {} shUnsub = null; if (!S.sid) { rtDisconnect(); return; } shBase = shIds(S); S.sid = rtNorm(S.sid); const sid0 = S.sid; rtConnect(sid0).then(async ok => { if (!ok && S.sid === sid0) ok = await rtConnect(sid0, 1 - rtBrokerIdx); }); rtSchedulePush(1200); if (!db) return; const sid = S.sid;
   try { shUnsub = db.doc('trips/' + sid).onSnapshot(sn => { if (!sn.exists || S.sid !== sid) return; const d = sn.data(); shUids = d.uids || shUids; if (d.by === uidV && d.t <= shLastPush) return; shNoteDels(); const unsaved = dirty || !!shT; const m = shMerge(shPay(S), JSON.parse(d.v || '{}'), unsaved); shApply(m); render(); if (unsaved) { clearTimeout(shT); shT = setTimeout(shPush, 900); } }, e => shErr(e)); } catch (e) { shErr(e); } }
 
 /* ---------- 클로드 밖 실시간 같이 쓰기 (MQTT 공개 중계 + 코드 암호화) ---------- */
 let rtClient = null, rtSid = null, rtTopic = null, rtKey = null, rtRemote = null, rtPending = false, rtStatus = 'off', rtBrokerIdx = 0, rtBrokerUsed = 0, rtEverOn = false, rtJoinWait = null, rtConnP = null;
+const APP_VER = 'v2026-12-15b';
+let rtPub = { state: 'idle', msg: '아직 안 올렸어', sid: null };
+function rtPubSet(state, msg) { rtPub = { state, msg, sid: S && S.sid ? rtNorm(S.sid) : null }; const el = document.querySelector('#rtpub'); if (el) el.textContent = msg; const b = document.querySelector('#shreup'); if (b) b.disabled = state === 'working'; }
 const RT_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 const rtCid = (() => { try { let v = localStorage.getItem('tp2cid'); if (!v) { v = 'c' + Math.random().toString(36).slice(2, 10); localStorage.setItem('tp2cid', v); } return v; } catch (e) { return 'c' + Math.random().toString(36).slice(2, 10); } })();
 const rtEnc = new TextEncoder(), rtDec = new TextDecoder();
 const rtB64 = buf => { let bin = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 8192) bin += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(bin); };
 const rtUnb64 = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
 async function rtSha(txt) { const h = await crypto.subtle.digest('SHA-256', rtEnc.encode(txt)); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join(''); }
-async function rtDerive(code) { const base = await crypto.subtle.importKey('raw', rtEnc.encode('tp2-share:' + code), 'PBKDF2', false, ['deriveKey']);
+const rtNorm = code => String(code || '').trim().toUpperCase();
+const rtTopicOf = async code => 'tp2/' + (await rtSha('tp2-topic:' + rtNorm(code))).slice(0, 32);
+async function rtDerive(code) { code = rtNorm(code); const base = await crypto.subtle.importKey('raw', rtEnc.encode('tp2-share:' + code), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: rtEnc.encode('tp2-salt:' + code), iterations: 60000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); }
 async function rtZip(bytes) { if (!window.CompressionStream) return null; try { const cs = new CompressionStream('gzip'); const buf = await new Response(new Blob([bytes]).stream().pipeThrough(cs)).arrayBuffer(); return new Uint8Array(buf); } catch (e) { return null; } }
 async function rtUnzip(bytes) { const ds = new DecompressionStream('gzip'); const buf = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer(); return new Uint8Array(buf); }
-async function rtSeal(code, obj) { const key = rtSid === code && rtKey ? rtKey : await rtDerive(code);
+async function rtSeal(code, obj) { code = rtNorm(code); const key = rtSid === code && rtKey ? rtKey : await rtDerive(code);
   let bytes = rtEnc.encode(JSON.stringify(obj)), gz = 0; const z = await rtZip(bytes); if (z && z.length < bytes.length) { bytes = z; gz = 1; }
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes);
   return JSON.stringify({ v: 1, gz, iv: rtB64(iv), c: rtB64(ct) }); }
-async function rtOpen(code, txt) { const env = JSON.parse(txt); const key = rtSid === code && rtKey ? rtKey : await rtDerive(code);
+async function rtOpen(code, txt) { code = rtNorm(code); const env = JSON.parse(txt); const key = rtSid === code && rtKey ? rtKey : await rtDerive(code);
   let bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rtUnb64(env.iv) }, key, rtUnb64(env.c)));
   if (env.gz) bytes = await rtUnzip(bytes);
   return JSON.parse(rtDec.decode(bytes)); }
@@ -558,7 +566,7 @@ function rtLoadLib() { if (window.mqtt) return Promise.resolve(true);
       sc.onload = () => { clearTimeout(to); window.mqtt ? res(true) : go(); };
       sc.onerror = () => { clearTimeout(to); go(); };
       document.head.appendChild(sc); }; go(); }); }
-async function rtConnect(sid, broker) {
+async function rtConnect(sid, broker) { sid = rtNorm(sid);
   const want = broker === undefined ? rtBrokerIdx : broker;
   if (rtClient && rtSid === sid && rtBrokerUsed === want) return rtClient.connected ? true : (rtConnP && rtConnP.sid === sid ? rtConnP.p : true);
   if (rtConnP && rtConnP.sid === sid && rtConnP.broker === want) return rtConnP.p;
@@ -567,7 +575,7 @@ async function rtConnect(sid, broker) {
     if (!window.crypto?.subtle) { rtSetStatus('down'); toast('이 브라우저에서는 암호화 연동 불가 · https로 열어줘'); return false; }
     if (!await rtLoadLib()) { rtSetStatus('down'); toast('실시간 연동 라이브러리를 못 불러왔어 · 인터넷 확인해줘'); return false; }
     if (rtSid !== sid) return false;
-    rtTopic = 'tp2/' + (await rtSha('tp2-topic:' + sid)).slice(0, 32);
+    rtTopic = await rtTopicOf(sid);
     rtKey = await rtDerive(sid);
     if (rtSid !== sid) return false;
     const topic = rtTopic;
@@ -596,11 +604,11 @@ async function rtConnect(sid, broker) {
   try { return await p; } finally { if (rtConnP && rtConnP.p === p) rtConnP = null; } }
 function rtDisconnect() { if (rtClient) { try { rtClient.end(true); } catch (e) {} } rtClient = null; rtSid = null; rtTopic = null; rtKey = null; rtRemote = null; rtSetStatus('off'); }
 let rtPushT = null;
-function rtSchedulePush(ms) { if (!S.sid || db) return; clearTimeout(rtPushT); rtPushT = setTimeout(() => { if (S.sid && !db) rtPush(); }, ms || 2500); }
+function rtSchedulePush(ms) { if (!S.sid) return; clearTimeout(rtPushT); rtPushT = setTimeout(() => { if (S.sid) rtPush(); }, ms || 2500); }
 /* 한 브로커에 임시 연결: txt 있으면 retained 발행 후 구독으로 실제 저장됐는지 확인, 없으면 retained 수신 */
-async function rtTemp(broker, sid, txt) {
+async function rtTemp(broker, sid, txt) { sid = rtNorm(sid);
   if (!window.crypto?.subtle || !await rtLoadLib()) return null;
-  const topic = 'tp2/' + (await rtSha('tp2-topic:' + sid)).slice(0, 32);
+  const topic = await rtTopicOf(sid);
   return await new Promise(res => {
     let done = false; const client = window.mqtt.connect(RT_BROKERS[broker], { clientId: 'tp2-t' + Math.random().toString(36).slice(2, 10), clean: true, connectTimeout: 8000, reconnectPeriod: 0, keepalive: 30 });
     const fin = v => { if (done) return; done = true; clearTimeout(to); try { client.end(true); } catch (e) {} res(v); };
@@ -620,21 +628,20 @@ async function rtPublishBoth(sid, txt) {
   const r = await Promise.all([rtTemp(0, sid, txt), rtTemp(1, sid, txt)]);
   return r.filter(Boolean).length;
 }
-async function rtPush() { if (!S.sid || db) return { ok: 0 }; const sid = S.sid; let result = { ok: 0 };
-  if (!rtClient || rtSid !== sid) { rtPending = true; rtConnect(sid).then(ok => { if (!ok && S.sid === sid) rtConnect(sid, 1 - rtBrokerIdx); }); return; }
-  if (!rtClient.connected) { rtPending = true; return result; }
-  if (shBusy) { shAgain = true; return result; } shBusy = true;
+async function rtPush() { if (!S.sid) return { ok: 0 }; const sid = rtNorm(S.sid); S.sid = sid; let result = { ok: 0 };
+  if (shBusy) { shAgain = true; return result; } shBusy = true; rtPubSet('working', '공유 여행 올리는 중…');
   try { shNoteDels(); const m = shMerge(shPay(S), rtRemote || {}, true); shApply(m); rtRemote = m;
     const names = { ...(rtRemoteNames || {}), [rtCid]: meOf() || '' }; rtRemoteNames = names; shUids = Object.keys(names);
     shLastPush = Date.now();
     const txt = await rtSeal(sid, { v: m, t: shLastPush, by: rtCid, names });
-    if (txt.length > 240000) { toast('여행 데이터가 너무 커서 실시간 연동으로 못 보내 (' + Math.round(txt.length / 1024) + 'KB) · 백업으로 공유해줘'); result = { ok: 0, size: txt.length, big: true }; }
+    if (txt.length > 240000) { const msg = '실패 · 데이터가 너무 커 (' + Math.round(txt.length / 1024) + 'KB)'; rtPubSet('fail', msg); toast(msg + ' · 백업으로 공유해줘'); result = { ok: 0, size: txt.length, big: true }; }
     else { const n = await rtPublishBoth(sid, txt); result = { ok: n, size: txt.length };
-      if (!n) { rtPending = true; toast('실시간 연동 전송 실패 · 연결되면 다시 보낼게'); } }
-  } catch (e) { rtPending = true; toast('실시간 연동 전송 실패 · 연결되면 다시 보낼게'); }
+      if (n) { rtPending = false; rtPubSet('ok', '공유 완료 · 서버 ' + n + '곳에 올라갔어'); }
+      else { rtPending = true; rtPubSet('fail', '실패 · 중계 서버에 못 올렸어 · 인터넷 확인하고 다시 올리기 눌러줘'); toast('실시간 연동 전송 실패 · 다시 올리기 눌러줘'); } }
+  } catch (e) { rtPending = true; rtPubSet('fail', '실패 · ' + (e && e.message ? e.message : '알 수 없는 오류')); toast('실시간 연동 전송 실패 · 다시 올리기 눌러줘'); }
   shBusy = false; if (shAgain) { shAgain = false; rtPush(); } return result; }
 let rtRemoteNames = null;
-async function rtJoin(code) {
+async function rtJoin(code) { code = rtNorm(code);
   if (S.sid === code) { toast('이미 같이 쓰는 여행이야 · ' + (T().name || '')); return; }
   const already = S.trips.find(t => t.sid === code);
   if (already) { switchTrip(already.id); return; }
@@ -652,7 +659,7 @@ const shCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => 
 const APP_URL = 'https://claude.ai/artifact/K7NmUAvWThS172sfLvTjrc', JOIN0 = ((location.hash + ' ' + location.search).match(/join=([A-Za-z0-9]{6})/) || [])[1];
 function copyText(t, ok) { const done = () => toast(ok), fb = () => { try { const a = document.createElement('textarea'); a.value = t; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px'; document.body.append(a); a.focus(); a.select(); a.setSelectionRange(0, t.length); const r = document.execCommand('copy'); a.remove(); r ? done() : toast('복사 불가 · 길게 눌러 직접 복사'); } catch (e) { toast('복사 불가 · 길게 눌러 직접 복사'); } };
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(done, fb); else fb(); }
-function shareSheet() { const on = !!S.sid; if (on && !db) rtSchedulePush(800); cls = '<span class="xbtn" data-fclose role="button" aria-label="닫기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></span>';
+function shareSheet() { const on = !!S.sid; if (on) rtSchedulePush(800); cls = '<span class="xbtn" data-fclose role="button" aria-label="닫기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></span>';
   const invUrl = db ? APP_URL : location.href.split('#')[0];
   const invOk = /^https?:\/\//.test(invUrl);
   const inv = invOk ? `${T().name} 같이 쓰자!\n\n1. 아래 링크로 여행 플래너 열기\n${invUrl}#join=${S.sid}\n2. 코드가 자동으로 안 들어가면 맨 위 여행 이름 → 같이 쓰기 → 코드로 참여\n3. 초대 코드 ${S.sid} 입력` : `${T().name} 같이 쓰자!\n\n1. 여행 플래너 파일이나 퍼블리싱 링크로 열기\n2. 맨 위 여행 이름 → 같이 쓰기 → 코드로 참여\n3. 초대 코드 ${S.sid} 입력`;
@@ -660,18 +667,22 @@ function shareSheet() { const on = !!S.sid; if (on && !db) rtSchedulePush(800); 
 <div class="lb" style="line-height:1.6;margin-bottom:16px">같이 쓰는 사람끼리 이 여행의 일정, 예약, 지출, 준비물이 맞춰져. 정산도 같은 데이터로 계산돼. 기록 사진은 각자 따로야</div>
 ${on ? `<div class="slist" style="padding:16px;text-align:center"><div class="lb">초대 코드 · 눌러서 복사</div><div id="shcode" role="button" style="display:inline-flex;align-items:center;gap:10px;font-size:30px;font-weight:800;letter-spacing:.18em;margin:6px 0 4px;padding:6px 8px 6px 16px;border-radius:14px;cursor:pointer;-webkit-user-select:all;user-select:all">${S.sid}<span style="color:var(--a2);display:grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></span></div><div class="lb">지금 ${Math.max(1, shUids.length)}명 사용 중${db ? '' : ` · <span id="rtst">${rtStatus === 'on' ? '실시간 연결됨' : rtStatus === 'connecting' ? '연결 중…' : '연결 끊김 · 다시 붙는 중'}</span>`}</div><div class="lb" style="margin-top:6px">나는 <b style="color:var(--a2)">${esc(meOf() || '미정')}</b> · <span id="shme" style="color:var(--a2);font-weight:700;cursor:pointer">바꾸기</span></div></div>
 <div style="display:flex;gap:8px;margin-top:14px"><button class="pill" id="shcode2" style="flex:1;border:0;justify-content:center;cursor:pointer;color:var(--a2);padding:12px 0">코드만 복사</button><button class="btn" id="shcopy" style="flex:1.4;border:0;justify-content:center;cursor:pointer">${navigator.share ? '초대 메시지 보내기' : '초대 메시지 복사'}</button></div>
-<div class="lb" style="line-height:1.6;margin-top:14px">${db ? '친구가 고치려면 이 앱 오른쪽 위 공유 버튼에서 친구를 편집 가능으로 초대해줘. 링크만 있으면 볼 수도 없어' : '코드를 아는 사람은 누구나 보고 고칠 수 있어 · 코드는 비밀번호처럼 조심해서 보내줘. 데이터는 암호화해서 주고받아'}</div>
+<div class="lb" id="rtpub" style="line-height:1.6;margin-top:14px;font-weight:700;color:var(--a2)">${rtPub.sid === rtNorm(S.sid) ? esc(rtPub.msg) : '공유 상태 확인 중…'}</div>
+<button class="pill" id="shreup" style="width:100%;border:0;justify-content:center;cursor:pointer;color:var(--a2);padding:12px 0;margin-top:8px">다시 올리기</button>
+<div class="lb" style="line-height:1.6;margin-top:14px">코드를 아는 사람은 누구나 보고 고칠 수 있어 · 코드는 비밀번호처럼 조심해서 보내줘. 데이터는 암호화해서 주고받아</div>
+<div class="lb" style="text-align:center;margin-top:10px;opacity:.6">${APP_VER}</div>
 <div style="text-align:center;margin-top:16px"><span class="mtl" id="shoff" style="color:var(--mut);text-decoration:none">이 기기에서 같이 쓰기 끄기</span></div>`
 : `<button class="btn" id="shstart" style="width:100%;border:0;justify-content:center;cursor:pointer">이 여행 같이 쓰기 시작</button>
 <div style="display:flex;align-items:center;gap:10px;margin:20px 0 12px"><span style="flex:1;height:1px;background:rgba(0,0,0,.08)"></span><span class="lb">또는</span><span style="flex:1;height:1px;background:rgba(0,0,0,.08)"></span></div>
-<div class="lb" style="margin-bottom:6px">친구가 보낸 코드로 참여</div><div style="display:flex;gap:8px"><input id="shin" class="fi" autocomplete="off" autocapitalize="characters" placeholder="코드 또는 초대 메시지 붙여넣기" style="flex:1;text-transform:uppercase;letter-spacing:.12em"><button class="pill" id="shjoin" style="border:0;cursor:pointer;color:#fff;background:linear-gradient(180deg,var(--a0),var(--a1))">참여</button></div><div style="margin-top:8px"><span class="pill" id="shpaste" style="cursor:pointer;color:var(--a2);font-size:12px;padding:6px 12px">복사한 코드 붙여넣기</span></div>`}`;
+<div class="lb" style="margin-bottom:6px">친구가 보낸 코드로 참여</div><div style="display:flex;gap:8px"><input id="shin" class="fi" autocomplete="off" autocapitalize="characters" placeholder="코드 또는 초대 메시지 붙여넣기" style="flex:1;text-transform:uppercase;letter-spacing:.12em"><button class="pill" id="shjoin" style="border:0;cursor:pointer;color:#fff;background:linear-gradient(180deg,var(--a0),var(--a1))">참여</button></div><div style="margin-top:8px"><span class="pill" id="shpaste" style="cursor:pointer;color:var(--a2);font-size:12px;padding:6px 12px">복사한 코드 붙여넣기</span></div><div class="lb" style="text-align:center;margin-top:14px;opacity:.6">${APP_VER}</div>`}`;
   $('#fs').classList.add('on');
   $('#shme') && ($('#shme').onclick = () => whoSheet());
   $('#shcode') && ($('#shcode').onclick = $('#shcode2').onclick = () => copyText(S.sid, '초대 코드 복사 완료'));
   $('#shcopy') && ($('#shcopy').onclick = () => navigator.share ? navigator.share({ text: inv }).catch(e => { if (e?.name !== 'AbortError') copyText(inv, '초대 메시지 복사 완료'); }) : copyText(inv, '초대 메시지 복사 완료'));
   $('#shoff') && ($('#shoff').onclick = () => { delete S.sid; delete S.dels; try { shUnsub && shUnsub(); } catch (e) {} shUnsub = null; rtDisconnect(); save(); render(); shareSheet(); toast('이 기기 같이 쓰기 해제 완료'); });
+  $('#shreup') && ($('#shreup').onclick = async () => { toast('공유 여행 다시 올리는 중…'); const r = await rtPush(); if (r && r.ok) toast('공유 완료 · 코드 보내면 돼'); });
   $('#shstart') && ($('#shstart').onclick = async () => { const sid = shCode();
-    if (!db) { S.sid = sid; S.dels = []; shUids = [rtCid]; rtRemote = null; rtRemoteNames = null; save(); render(); shareSheet(); toast('공유 여행 올리는 중…'); const ok = await rtConnect(sid) || await rtConnect(sid, 1 - rtBrokerIdx); if (ok) { rtPending = false; const r = await rtPush(); if (r && r.ok) toast('공유 완료 · 코드 보내면 돼'); else if (!(r && r.big)) toast('아직 못 올렸어 · 인터넷 확인하고 같이 쓰기 화면 다시 열어줘'); } else { rtPending = true; toast('연결이 안 돼서 아직 못 올렸어 · 연결되면 자동으로 올라가'); } render(); shareSheet(); return; }
+    if (!db) { S.sid = sid; S.dels = []; shUids = [rtCid]; rtRemote = null; rtRemoteNames = null; save(); render(); shareSheet(); toast('공유 여행 올리는 중…'); rtConnect(sid); const r = await rtPush(); if (r && r.ok) toast('공유 완료 · 코드 보내면 돼'); else if (!(r && r.big)) toast('아직 못 올렸어 · 다시 올리기 눌러줘'); render(); shareSheet(); return; }
     try { shLastPush = Date.now(); shUids = [uidV]; await db.doc('trips/' + sid).set({ v: JSON.stringify(shPay(S)), t: shLastPush, by: uidV, uids: shUids, names: { [uidV]: meOf() || '' } }); S.sid = sid; S.dels = []; save(); shWatch(); render(); shareSheet(); } catch (e) { toast('같이 쓰기 실패 · 잠시 후 다시 시도'); shErr(e); } });
   $('#shpaste') && ($('#shpaste').onclick = async () => { try { const t = await navigator.clipboard.readText(); const m = (t.toUpperCase().match(/(?:^|[^A-Z0-9])([A-HJ-NP-Z2-9]{6})(?![A-Z0-9])/) || [])[1]; if (m) { $('#shin').value = m; toast('코드 붙여넣기 완료'); } else toast('복사한 내용에 코드 없음'); } catch (e) { toast('붙여넣기 불가 · 칸을 길게 눌러 붙여넣기'); $('#shin').focus(); } });
   $('#shjoin') && ($('#shjoin').onclick = async () => { const raw = ($('#shin').value || '').toUpperCase(), code = (raw.match(/(?:^|[^A-Z0-9])([A-HJ-NP-Z2-9]{6})(?![A-Z0-9])/) || [])[1] || raw.replace(/[^A-Z0-9]/g, ''); if (code.length !== 6) { toast('코드 6자리 입력 필요'); return; }
