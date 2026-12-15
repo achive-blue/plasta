@@ -534,7 +534,19 @@ function shWatch() { try { shUnsub && shUnsub(); } catch (e) {} shUnsub = null; 
 
 /* ---------- 클로드 밖 실시간 같이 쓰기 (MQTT 공개 중계 + 코드 암호화) ---------- */
 let rtClient = null, rtSid = null, rtTopic = null, rtKey = null, rtRemote = null, rtPending = false, rtStatus = 'off', rtBrokerIdx = 0, rtBrokerUsed = 0, rtEverOn = false, rtJoinWait = null, rtConnP = null;
-const APP_VER = 'v2026-12-15c';
+const APP_VER = 'v2026-12-15d';
+/* 캐시 정리: 여행 데이터(tp2)·사진(tp2img_)은 보존, 경로/지도/옛 동기화 캐시만 비움 */
+const CACHE_PREFIXES = ['tpr_', 'tpm_'];
+const isCacheKey = k => CACHE_PREFIXES.some(p => k.startsWith(p));
+function clearAppCache() { let n = 0; try { const keys = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && isCacheKey(k)) keys.push(k); } keys.forEach(k => { localStorage.removeItem(k); n++; }); } catch (e) {}
+  try { Object.keys(RC).forEach(k => delete RC[k]); } catch (e) {} try { Object.keys(imgC).forEach(k => delete imgC[k]); } catch (e) {} try { lastImg = null; } catch (e) {} return n; }
+(function cacheOnVersion() { try { if (localStorage.getItem('tp2ver') !== APP_VER) { clearAppCache(); localStorage.setItem('tp2ver', APP_VER); } } catch (e) {} })();
+async function checkAppUpdate() { try { if (!/^https?:$/.test(location.protocol)) return; if (sessionStorage.getItem('tp2upd') === APP_VER) return;
+  const r = await fetch(location.pathname + '?upd=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return; const t = await r.text();
+  const m = t.match(/APP_VER = '(v[0-9-]+[a-z]?)'/); if (m && m[1] > APP_VER) { sessionStorage.setItem('tp2upd', m[1]); const u = new URL(location.href); u.searchParams.set('v', m[1]); location.replace(u.toString()); } } catch (e) {} }
+setTimeout(checkAppUpdate, 3000);
+function cacheClearReload() { const n = clearAppCache(); try { sessionStorage.removeItem('tp2upd'); } catch (e) {} toast('캐시 ' + n + '개 비웠어 · 새로고침할게'); setTimeout(() => { const u = new URL(location.href); u.searchParams.set('v', APP_VER + '-' + Date.now()); location.replace(u.toString()); }, 600); }
+
 let rtPub = { state: 'idle', msg: '아직 안 올렸어', sid: null };
 function rtPubSet(state, msg) { rtPub = { state, msg, sid: S && S.sid ? rtNorm(S.sid) : null }; document.querySelectorAll('.rtpub').forEach(el => el.textContent = msg); const b = document.querySelector('#shreup'); if (b) b.disabled = state === 'working'; }
 const RT_BROKERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
@@ -663,23 +675,25 @@ function shareSheet() { const on = !!S.sid; if (on) rtSchedulePush(800); cls = '
   const invUrl = db ? APP_URL : location.href.split('#')[0];
   const invOk = /^https?:\/\//.test(invUrl);
   const inv = invOk ? `${T().name} 같이 쓰자!\n\n1. 아래 링크로 여행 플래너 열기\n${invUrl}#join=${S.sid}\n2. 코드가 자동으로 안 들어가면 맨 위 여행 이름 → 같이 쓰기 → 코드로 참여\n3. 초대 코드 ${S.sid} 입력` : `${T().name} 같이 쓰자!\n\n1. 여행 플래너 파일이나 퍼블리싱 링크로 열기\n2. 맨 위 여행 이름 → 같이 쓰기 → 코드로 참여\n3. 초대 코드 ${S.sid} 입력`;
-  $('#fin').innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div style="font-size:18px;font-weight:800">같이 쓰기</div>${cls}</div>
+  const shHead = `<div class="lb" style="line-height:1.6;margin-bottom:10px;text-align:center"><b style="color:var(--a2)">${esc(T().name || '여행')}</b>${on ? ' · 코드 ' + esc(S.sid) : ' · 아직 공유 안 함'} · ${APP_VER}</div>`;
+  $('#fin').innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div style="font-size:18px;font-weight:800">같이 쓰기</div>${cls}</div>${shHead}
 <div class="lb" style="line-height:1.6;margin-bottom:16px">같이 쓰는 사람끼리 이 여행의 일정, 예약, 지출, 준비물이 맞춰져. 정산도 같은 데이터로 계산돼. 기록 사진은 각자 따로야</div>
 ${on ? `<div class="slist" style="padding:16px;text-align:center"><div class="lb">초대 코드 · 눌러서 복사</div><div id="shcode" role="button" style="display:inline-flex;align-items:center;gap:10px;font-size:30px;font-weight:800;letter-spacing:.18em;margin:6px 0 4px;padding:6px 8px 6px 16px;border-radius:14px;cursor:pointer;-webkit-user-select:all;user-select:all">${S.sid}<span style="color:var(--a2);display:grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></span></div><div class="lb">지금 ${Math.max(1, shUids.length)}명 사용 중${db ? '' : ` · <span id="rtst">${rtStatus === 'on' ? '실시간 연결됨' : rtStatus === 'connecting' ? '연결 중…' : '연결 끊김 · 다시 붙는 중'}</span>`}</div><div class="lb" style="margin-top:6px">나는 <b style="color:var(--a2)">${esc(meOf() || '미정')}</b> · <span id="shme" style="color:var(--a2);font-weight:700;cursor:pointer">바꾸기</span></div></div>
 <div style="display:flex;gap:8px;margin-top:14px"><button class="pill" id="shcode2" style="flex:1;border:0;justify-content:center;cursor:pointer;color:var(--a2);padding:12px 0">코드만 복사</button><button class="btn" id="shcopy" style="flex:1.4;border:0;justify-content:center;cursor:pointer">${navigator.share ? '초대 메시지 보내기' : '초대 메시지 복사'}</button></div>
 <div class="lb rtpub" style="line-height:1.6;margin-top:14px;font-weight:700;color:var(--a2)">${rtPub.sid === rtNorm(S.sid) ? esc(rtPub.msg) : '공유 상태 확인 중…'}</div>
 <button class="pill" id="shreup" style="width:100%;border:0;justify-content:center;cursor:pointer;color:var(--a2);padding:12px 0;margin-top:8px">다시 올리기</button>
 <div class="lb" style="line-height:1.6;margin-top:14px">코드를 아는 사람은 누구나 보고 고칠 수 있어 · 코드는 비밀번호처럼 조심해서 보내줘. 데이터는 암호화해서 주고받아</div>
-<div class="lb" style="text-align:center;margin-top:10px;opacity:.6">${APP_VER}</div>
+<div class="lb" style="text-align:center;margin-top:10px;opacity:.6">${APP_VER}</div><button class="pill" id="shcache" style="width:100%;border:0;justify-content:center;cursor:pointer;color:var(--mut);padding:10px 0;margin-top:8px">캐시 비우기 (여행 데이터는 안 지워져)</button>
 <div style="text-align:center;margin-top:16px"><span class="mtl" id="shoff" style="color:var(--mut);text-decoration:none">이 기기에서 같이 쓰기 끄기</span></div>`
 : `<button class="btn" id="shstart" style="width:100%;border:0;justify-content:center;cursor:pointer">이 여행 같이 쓰기 시작</button>
 <div style="display:flex;align-items:center;gap:10px;margin:20px 0 12px"><span style="flex:1;height:1px;background:rgba(0,0,0,.08)"></span><span class="lb">또는</span><span style="flex:1;height:1px;background:rgba(0,0,0,.08)"></span></div>
-<div class="lb" style="margin-bottom:6px">친구가 보낸 코드로 참여</div><div style="display:flex;gap:8px"><input id="shin" class="fi" autocomplete="off" autocapitalize="characters" placeholder="코드 또는 초대 메시지 붙여넣기" style="flex:1;text-transform:uppercase;letter-spacing:.12em"><button class="pill" id="shjoin" style="border:0;cursor:pointer;color:#fff;background:linear-gradient(180deg,var(--a0),var(--a1))">참여</button></div><div style="margin-top:8px"><span class="pill" id="shpaste" style="cursor:pointer;color:var(--a2);font-size:12px;padding:6px 12px">복사한 코드 붙여넣기</span></div><div class="lb" style="text-align:center;margin-top:14px;opacity:.6">${APP_VER}</div>`}`;
+<div class="lb" style="margin-bottom:6px">친구가 보낸 코드로 참여</div><div style="display:flex;gap:8px"><input id="shin" class="fi" autocomplete="off" autocapitalize="characters" placeholder="코드 또는 초대 메시지 붙여넣기" style="flex:1;text-transform:uppercase;letter-spacing:.12em"><button class="pill" id="shjoin" style="border:0;cursor:pointer;color:#fff;background:linear-gradient(180deg,var(--a0),var(--a1))">참여</button></div><div style="margin-top:8px"><span class="pill" id="shpaste" style="cursor:pointer;color:var(--a2);font-size:12px;padding:6px 12px">복사한 코드 붙여넣기</span></div><div class="lb" style="text-align:center;margin-top:14px;opacity:.6">${APP_VER}</div><button class="pill" id="shcache" style="width:100%;border:0;justify-content:center;cursor:pointer;color:var(--mut);padding:10px 0;margin-top:8px">캐시 비우기 (여행 데이터는 안 지워져)</button>`}`;
   $('#fs').classList.add('on');
   $('#shme') && ($('#shme').onclick = () => whoSheet());
   $('#shcode') && ($('#shcode').onclick = $('#shcode2').onclick = () => copyText(S.sid, '초대 코드 복사 완료'));
   $('#shcopy') && ($('#shcopy').onclick = () => navigator.share ? navigator.share({ text: inv }).catch(e => { if (e?.name !== 'AbortError') copyText(inv, '초대 메시지 복사 완료'); }) : copyText(inv, '초대 메시지 복사 완료'));
   $('#shoff') && ($('#shoff').onclick = () => { delete S.sid; delete S.dels; try { shUnsub && shUnsub(); } catch (e) {} shUnsub = null; rtDisconnect(); save(); render(); shareSheet(); toast('이 기기 같이 쓰기 해제 완료'); });
+  $('#shcache') && ($('#shcache').onclick = () => cacheClearReload());
   $('#shreup') && ($('#shreup').onclick = async () => { toast('공유 여행 다시 올리는 중…'); const r = await rtPush(); if (r && r.ok) toast('공유 완료 · 코드 보내면 돼'); });
   $('#shstart') && ($('#shstart').onclick = async () => { const sid = shCode();
     if (!db) { S.sid = sid; S.dels = []; shUids = [rtCid]; rtRemote = null; rtRemoteNames = null; save(); render(); shareSheet(); toast('공유 여행 올리는 중…'); rtConnect(sid); const r = await rtPush(); if (r && r.ok) toast('공유 완료 · 코드 보내면 돼'); else if (!(r && r.big)) toast('아직 못 올렸어 · 다시 올리기 눌러줘'); render(); shareSheet(); return; }
